@@ -1,16 +1,16 @@
 # 汽水音乐缓存导出工具（SodaMusic Cache Dumper）
 
-> 将汽水音乐（SodaMusic）macOS 本地缓存导出为可播放音频文件的**只读工具**。
+> 将汽水音乐（SodaMusic）macOS 本地缓存导出为可播放音频的只读工具。
 
-本工具解析汽水音乐在 macOS 上留下的 `LunaCacheV2` 本地缓存目录，识别已缓存的 `.bin` 媒体文件，对受 CENC 保护的 MP4/M4A 缓存进行**离线解密**，并输出带元数据、封面和歌词的可播放音频文件（playable / MP3 / FLAC）。
+解析汽水音乐在 macOS 留下的 `LunaCacheV2` 缓存目录，识别已缓存的 `.bin` 媒体文件，对受 CENC 保护的 MP4/M4A 缓存做**离线解密**，输出带元数据、封面和歌词的可播放音频（playable / MP3 / FLAC）。
 
 ---
 
-## 一、功能特性
+## 功能特性
 
-- **只读访问缓存目录**，不修改 `LunaCacheV2`，所有输出写入用户指定目录
+- **只读访问缓存目录**，不修改 `LunaCacheV2`，所有输出写入指定目录
 - 仅导出已缓存到本地的媒体，不调用汽水音乐媒体 API、不做远程下载
-- 使用本机已安装的汽水音乐自带的 `device.node` 做离线密钥派生
+- 使用本机已安装的汽水音乐自带 `device.node` 做离线密钥派生
 - 支持原始容器导出（playable）、MP3 转码、FLAC 导出
 - 自动写入标题、艺术家、专辑、封面和歌词
 - 提供本地 Web UI、缓存分析脚本、目标歌曲监听等待、批量导出流程
@@ -18,7 +18,7 @@
 
 ---
 
-## 二、环境要求
+## 环境要求
 
 **必需**
 
@@ -28,7 +28,7 @@
 
 **离线解密必需**
 
-- `node`（用于加载汽水音乐的 `device.node` 做 spade 密钥派生）
+- `node`（加载汽水音乐的 `device.node` 做 spade 密钥派生）
 
 **导出 MP3 / FLAC 或严格校验必需**
 
@@ -40,15 +40,15 @@
 - `osascript`：目录选择器（弹窗选目录）
 - `swiftc`：录音回退方案的编译
 
-> 提示：如果你的 `ffmpeg` 由 Homebrew 安装，升级后可能出现 `dyld: Library not loaded: libx265.xxx.dylib` 报错导致转码失败，执行 `brew reinstall ffmpeg` 即可修复（详见第九节常见问题）。
+> 若 `ffmpeg` 由 Homebrew 安装，升级后可能出现 `dyld: Library not loaded: libx265.xxx.dylib` 导致转码失败，执行 `brew reinstall ffmpeg` 修复（详见「常见问题」）。
 
 ---
 
-## 三、项目文件结构
+## 项目结构
 
 ```text
 soda-music-cache-dumper/
-├── dev.sh                                # 开发脚本：install / build / run / check / clean
+├── dev.sh                                # 开发脚本：install / build / run / stop / check / clean
 ├── requirements.txt                      # Python 依赖：pycryptodome、mutagen
 ├── app/                                  # Python 入口脚本（只做转发）
 │   ├── exporter.py                       # 入口：导出核心流程
@@ -95,7 +95,7 @@ soda-music-cache-dumper/
 
 ---
 
-## 四、核心实现逻辑
+## 核心实现逻辑
 
 整条导出管线如下：
 
@@ -112,73 +112,75 @@ soda-music-cache-dumper/
 生成 manifest.json / manifest.csv
 ```
 
-### 1. 解析缓存索引 `entries.db`
+### 解析缓存索引 `entries.db`
 
 `entries.db` 约 30MB，不是普通数据库，而是 **Msgpackr 序列化**的二进制。
 `parse_entries()` 将其 `mmap` 进内存，扫描通用的记录标记前缀 `\xd4\x72`，对每次命中尝试 `MsgpackrReader.unpack()`：解出带 `chunkId` + `info` 字段的合并为媒体记录，解出 `type=track` 的合并为曲目元数据，最后按 `trackId` 把元数据挂到对应媒体记录上。
 
-### 2. 元数据提取
+### 元数据提取
 
 媒体记录的 `info` 包含品质、码率、`mediaDetail.lyrics` 等；歌曲标题、歌手、专辑、时长来自同一文件中的 `track` 元数据记录（`name` / `artists[].name` / `album.name` / `duration`）。两处信息按 `info.trackId` 关联，缺失时才回退到 `track-xxx` / `Unknown Artist` 占位。
 
-### 3. `.bin` 媒体匹配
+### `.bin` 媒体匹配
 
 汽水音乐缓存的 `chunkId` 对所有文件都写成字面量 `"audio"`，无法按文件名对应到具体歌曲。工具改用**文件大小匹配**：记录的 `size[i].video_meta.size` 与 `.bin` 文件的字节数一致即认作同一首。这是为兼容该缓存格式设计的 workaround。
 
-### 4. 离线解密
+### 离线解密
 
 `.bin` 是 **CENC（AES-CTR）加密**。每首歌的密钥包（spade）藏在记录里，需用汽水音乐 `device.node`（通过 Node.js 加载）解出真正的 16 字节 AES 密钥，再调 `decrypt_cenc_mp4` 还原为可播放/可转码的文件。
 
-### 5. 转码与标签写入
+### 转码与标签写入
 
 - `playable`：直接解密原地输出，不调用 ffmpeg
 - `mp3` / `flac`：用 ffmpeg 转码，再用 mutagen 写入元数据
 - 封面：`download_cover_image` 联网下载后嵌入（仅当记录含封面 URL 时）
 - 歌词：写入对应标签（FLAC→`lyrics`、MP3→`USLT`、M4A→`©lyr`）
 
-### 6. 清单生成
+### 清单生成
 
 导出后在输出目录生成 `manifest.json`（机器可读）和 `manifest.csv`（UTF-8-BOM，Excel 友好），每行记录来源/输出路径、曲目元数据、品质、cache UUID、加密标志、CENC 诊断、输出校验结果、封面/歌词嵌入状态、跳过原因。
 
 ---
 
-## 五、模块与接口说明
+## 模块与接口说明
 
-### 5.1 命令行脚本（`app/`）
+### 命令行脚本（`app/`）
 
 下表脚本均为入口文件，实现位于 `app/sodamusic/`（`cli/` 放参数解析，其余按职责分包）。
 
 | 脚本 | 作用 |
-|---|---|
+| --- | --- |
 | `exporter.py` | 核心导出器。解析、解密、转码、写标签、生成 manifest。支持 `--format`（playable/mp3/flac/original）、`--dry-run`、`--require-output-match`、`--output-dir`、`--cache-dir`、`--selection-file` 等参数 |
 | `analyzer.py` | 只分析缓存、不导出。生成 JSON/CSV 分析报告、选择文件、批量目标列表 |
 | `target.py` | 单首目标工作流：按歌名/艺人/trackId + 目标品质（如 `lossless/flac`），可选等待其出现后导出 |
 | `watcher.py` | 轮询 `entries.db`，直到目标歌曲/品质已缓存并稳定，写选择 JSON 并可选启动导出 |
 | `batch_target.py` | 批量目标：从 JSON/JSONL/CSV 读取多首目标，逐一等待并导出，写批量 manifest |
 | `web_server.py` | Web 服务主程序。绑定 `127.0.0.1:8765`，从 `dist/` 提供前端，对外暴露 JSON 接口，后台调用导出/目标脚本 |
-| `launcher.py` | 跨平台启动器。检查/安装依赖、启动 Web 服务、等待 `/api/preflight-status` 就绪、打开浏览器；同端口已有服务会复用 |
-| `dependencies.py` | 依赖检查/自动安装：Python 包（pycryptodome、mutagen）与系统工具（node、ffmpeg），macOS 下可用 Homebrew 自动安装 |
+| `launcher.py` | 启动器。检查/安装依赖、启动 Web 服务、等待 `/api/health` 就绪、打开浏览器；同端口已有服务会复用 |
+| `dependencies.py` | 依赖检查/自动安装：Python 包（`pycryptodome`、`mutagen`）与系统工具（`node`、`ffmpeg`），macOS 下可用 Homebrew 自动安装 |
 | `recorder.py` + `capture_audio.swift` | macOS 录音回退方案，与缓存导出流程互相独立 |
 
-### 5.2 Web 服务 HTTP 接口（`web_server.py`，默认端口 8765）
+### Web 服务 HTTP 接口（`web_server.py`，默认端口 `8765`）
 
 服务绑定 `127.0.0.1`，仅供本机访问。
 
 **GET 接口**
 
 | 路径 | 说明 |
-|---|---|
+| --- | --- |
 | `/` | 前端入口 `index.html` |
+| `/api/health` | 轻量健康检查，返回 `apiVersion`，不触发缓存扫描 |
 | `/api/defaults` | 返回默认配置（缓存目录、输出目录、可选格式、运行时信息等） |
 | `/api/preflight` | 执行环境预检（ffmpeg/node/device.node 是否就绪）。带 `force=1` 强制刷新缓存 |
 | `/api/preflight-status` | 预检结果摘要（`ready` / `exportable` 数量等）。带 `force=1` 强制刷新 |
+| `/api/jobs` | 最近一次任务的快照，供页面刷新后恢复进度 |
 | `/api/jobs/<id>` | 查询某个导出任务的实时状态与日志 |
 | `/static/...`、`/_next/...`、`/favicon*`、`/manifest.json`、`/robots.txt` | 前端静态资源（Vue 产物走 `/static/`） |
 
 **POST 接口**
 
 | 路径 | 请求体 | 说明 |
-|---|---|---|
+| --- | --- | --- |
 | `/api/validate` | 导出配置 | 校验配置合法性，返回 `errors` 列表 |
 | `/api/sources` | `{ cacheDir }` | 扫描缓存目录，返回可导出列表、`exportable` 数量、环境信息 |
 | `/api/target-search` | 查询参数 | 在本地索引中搜索目标歌曲 |
@@ -187,23 +189,23 @@ soda-music-cache-dumper/
 | `/api/target-jobs` | 目标配置 | 校验后启动一次目标等待+导出任务 |
 | `/api/open` | `{ path, create }` | 在文件管理器中打开指定路径（如输出目录） |
 
-### 5.3 前端
+### 前端
 
-Vue 3 + Vite + Tailwind CSS v4。源码在 `vuecode/`，`npm run build` 直接输出到 `dist/`，由 Python 服务直接托管。主要能力：浏览全部缓存并批量导出、搜索指定歌曲并等待缓存出现、高级选项（Dry run / 验证音频）。
+Vue 3 + Vite + Tailwind CSS v4。源码在 `vuecode/`，`npm run build` 直接输出到 `dist/`，由 Python 服务托管。主要能力：浏览全部缓存并批量导出、搜索指定歌曲并等待缓存出现、高级选项（Dry run / 验证音频）。
 
 ---
 
-## 六、如何启动
+## 如何启动
 
-### 方式一：一键启动（推荐）
+### 一键启动（推荐）
 
 ```bash
 python3 app/launcher.py
 ```
 
-启动器会：检查并自动安装依赖 → 启动 Web 服务 → 等待就绪 → 打开浏览器（默认 `http://127.0.0.1:8765`）。
+启动器会：检查并自动安装依赖 → 启动 Web 服务 → 等待 `/api/health` 就绪 → 打开浏览器（默认 `http://127.0.0.1:8765`）。
 
-### 方式二：手动启动
+### 手动启动
 
 ```bash
 # 1. 安装 Python 依赖
@@ -213,9 +215,9 @@ python3 -m pip install -r requirements.txt
 python3 app/web_server.py --port 8765
 ```
 
-然后浏览器打开 `http://127.0.0.1:8765`。
+浏览器打开 `http://127.0.0.1:8765`。
 
-### 方式三：CLI 直接导出（不启动 Web）
+### 命令行直接导出（不启动 Web）
 
 ```bash
 # 分析缓存（不导出）
@@ -236,6 +238,17 @@ python3 app/exporter.py --format flac --require-output-match
 python3 app/exporter.py --dry-run
 ```
 
+### 开发脚本
+
+```bash
+./dev.sh install   # 安装 Python 依赖
+./dev.sh build     # 构建前端到 dist/
+./dev.sh run       # 启动 Web UI
+./dev.sh stop      # 停止后台 Web UI（--port 指定端口）
+./dev.sh check     # 编译检查 + 各入口 --help 冒烟
+./dev.sh clean     # 清理 __pycache__ 与 dist
+```
+
 ### 重新构建前端（仅在改动 `vuecode/` 后需要）
 
 ```bash
@@ -244,7 +257,7 @@ npm install
 npm run build   # vue-tsc 类型检查 + vite build，直接输出到 dist/
 ```
 
-### 启动参数 / 环境变量
+### 启动参数与环境变量
 
 - 环境变量 `SODAMUSIC_EXPORT_PORT` / `SODAMUSIC_EXPORT_HOST`：覆盖默认端口/主机
 - 启动器参数：`--port`、`--host`、`--no-open`（不自动开浏览器）、`--wait`（就绪等待秒数）、`--skip-dependency-install`（只检查不安装）、`--log-file`
@@ -252,60 +265,67 @@ npm run build   # vue-tsc 类型检查 + vite build，直接输出到 dist/
 
 ---
 
-## 七、如何关闭
+## 如何关闭
 
-### 方式一：按端口终止
+### 按端口终止
 
 ```bash
 lsof -nP -iTCP:8765 -sTCP:LISTEN -t | xargs kill
 ```
 
-该命令会查找占用 `8765` 端口的进程并终止（必要时加 `-9` 强制结束）。端口不同请自行替换。
+查找占用 `8765` 端口的进程并终止，必要时加 `-9` 强制结束。端口不同自行替换。
 
-### 方式二：在启动终端按 `Ctrl+C`
+### 在启动终端按 `Ctrl+C`
 
-### 方式三：复用启动器
+### 使用开发脚本
+
+```bash
+./dev.sh stop
+```
+
+### 复用启动器
 
 再次运行 `python3 app/launcher.py` 时，若同端口已有本工具服务，会先重启旧进程。
 
 ---
 
-## 八、输出与清单说明
+## 输出与清单说明
 
 - **输出目录**：默认 `~/Music/SodaMusic Export`，可在 Web UI 或 `--output-dir` 修改
 - **音频文件**：按格式（playable/mp3/flac）写出，文件名含歌手与歌名（缺失时回退 `Unknown Artist - track-xxx`）
 - **清单文件**：
   - `manifest.json`：每行一条记录的全部字段
   - `manifest.csv`：Excel 可直接打开
-  - 关键列：`copied`（是否写出）、`cover_embedded`（是否嵌入封面）、`lyrics_embedded`（是否嵌入歌词）、`skipped_reason`（跳过原因）。核对导出结果看这几列即可
+  - 关键列：`copied`（是否写出）、`cover_embedded`（是否嵌入封面）、`lyrics_embedded`（是否嵌入歌词）、`skipped_reason`（跳过原因）
 
 ---
 
-## 九、常见问题（FAQ）
+## 常见问题
 
 **Q：封面和歌词能导出来吗？**
-- **歌词**：缓存里通常都有（实测约 99% 的记录含歌词），导出时会写入音频标签，用 VLC / IINA 等播放器可见。
-- **封面**：汽水音乐桌面版这套缓存**源数据里不含封面图**（只有音视频流 URL，没有任何封面字段）。因此导出的文件默认不带封面，需要额外做"按歌手-歌名去音乐平台搜封面回填"——本工具目前不做此步。
+
+- 歌词：缓存里通常都有（实测约 99% 的记录含歌词），导出时写入音频标签，用 VLC / IINA 等播放器可见
+- 封面：汽水音乐桌面版这套缓存**源数据里不含封面图**（只有音视频流 URL，没有封面字段），导出的文件默认不带封面，需要额外按「歌手-歌名」去音乐平台搜封面回填，本工具不做此步
 
 **Q：`device.node` 是什么？用 iOS 的缓存能用吗？**
-- `device.node` 是汽水音乐 macOS 桌面版 App **自带**的一个原生 Node.js 插件（位于 `/Applications/汽水音乐.app/Contents/Resources/app-arm64.asar.unpacked/device.node`）。工具只是用 `node` 加载它来做密钥派生，**解密能力完全来自你本机已安装的汽水音乐**。
-- **iOS / Windows / Android 缓存不支持**：iOS 沙盒拿不到缓存文件；且各平台加密/密钥派生不同，桌面版 `device.node` 解不出其它平台的密钥。本工具仅支持 macOS 桌面版缓存。
+
+- `device.node` 是汽水音乐 macOS 桌面版 App 自带的一个原生 Node.js 插件（位于 `/Applications/汽水音乐.app/Contents/Resources/app-arm64.asar.unpacked/device.node`）。工具只是用 `node` 加载它做密钥派生，**解密能力完全来自本机已安装的汽水音乐**
+- iOS / Windows / Android 缓存不支持：iOS 沙盒拿不到缓存文件，且各平台加密与密钥派生不同，桌面版 `device.node` 解不出其它平台的密钥
 
 **Q：导出时报 `flac transcode failed: dyld: Library not loaded: libx265.xxx.dylib`？**
-- 这是你机器上的 `ffmpeg` 在 Homebrew 升级 `x265` 后动态库断链。修复：
-  ```bash
-  brew reinstall ffmpeg
-  ```
-- 临时绕开：把输出格式改为 `playable`（直接解密、不调 ffmpeg）。但注意 `playable` 最后会用 ffprobe 校验，若 ffprobe 同样损坏仍会失败，所以最稳还是先修复 ffmpeg。
+
+- 本机 `ffmpeg` 在 Homebrew 升级 `x265` 后动态库断链，执行 `brew reinstall ffmpeg` 修复
+- 临时绕开：把输出格式改为 `playable`（直接解密、不调 ffmpeg），但其后仍会用 ffprobe 校验，ffprobe 同样损坏时依旧失败，最稳的做法还是先修好 ffmpeg
 
 **Q：导出日志里 `Exported files: 0`、但 `Offline decrypted files: 1`？**
-- 说明缓存已成功解密，卡在**转码**那一步（通常是 ffmpeg 损坏，见上一条）。解密成功 = 缓存与 `device.node` 都正常。
+
+- 缓存已成功解密，卡在**转码**那一步，通常是 ffmpeg 损坏（见上一条）。解密成功说明缓存与 `device.node` 都正常
 
 ---
 
-## 十、声明
+## 声明
 
 - 本工具仅读取汽水音乐本地缓存，不修改缓存目录
 - 不实现汽水音乐服务端鉴权、签名或远程媒体下载
-- `device.node` 不随本工具分发，仅在你本机已安装汽水音乐时动态使用
+- `device.node` 不随本工具分发，仅在本机已安装汽水音乐时动态使用
 - 请仅在合法、个人可使用的范围内使用
