@@ -21,6 +21,31 @@ PYTHON_BIN="${PYTHON_BIN:-python3}"
 info() { printf '\033[36m[dev]\033[0m %s\n' "$*"; }
 die() { printf '\033[31m[dev]\033[0m %s\n' "$*" >&2; exit 1; }
 
+# 依赖缓存（见上层 AGENTS.md）：node_modules、.venv 等依赖产物统一放在
+# ~/.cli/cache/<项目名>/，再用软链回链到项目内，避免进入 iCloud 同步。
+# 注意：dist 已被 git 跟踪，仍留在项目内。
+CACHE_ROOT="${MY_PROJECT_CACHE_ROOT:-$HOME/.cli/cache}"
+CACHE_DIR="$CACHE_ROOT/$(basename "$ROOT_DIR")"
+
+# 把项目内的依赖目录改成指向缓存目录的软链；已有实体目录则先迁移过去。
+ensure_cache_link() {
+  local rel="$1"
+  local link="$ROOT_DIR/$rel"
+  local target="$CACHE_DIR/$rel"
+  if [ -L "$link" ]; then
+    return 0
+  fi
+  mkdir -p "$(dirname "$target")"
+  if [ -e "$link" ]; then
+    [ -e "$target" ] && die "依赖目录冲突：$link 与 $target 同时存在，请先手动合并"
+    info "迁移 $rel 到缓存目录"
+    mv "$link" "$target"
+  fi
+  mkdir -p "$target"
+  ln -s "$target" "$link"
+  info "已链接 $rel -> $target"
+}
+
 require_python() {
   command -v "$PYTHON_BIN" >/dev/null 2>&1 || die "未找到 $PYTHON_BIN，请先安装 Python 3"
 }
@@ -33,10 +58,11 @@ cmd_install() {
 
 cmd_build() {
   command -v npm >/dev/null 2>&1 || die "未找到 npm，无法构建前端"
-  [ -d "$FRONTEND_DIR/node_modules" ] || {
+  ensure_cache_link "vuecode/node_modules"
+  if [ -z "$(ls -A "$FRONTEND_DIR/node_modules" 2>/dev/null)" ]; then
     info "安装前端依赖"
     (cd "$FRONTEND_DIR" && npm install)
-  }
+  fi
   info "构建前端并输出到 $ROOT_DIR/dist"
   (cd "$FRONTEND_DIR" && npm run build)
 }
