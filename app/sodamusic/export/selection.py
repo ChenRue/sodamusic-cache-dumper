@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from sodamusic.cache.records import record_cache_uuid, record_spade
+from sodamusic.cache.records import record_cache_uuid, record_spade, video_items
 from sodamusic.cache.sources import source_candidates_by_size
 from sodamusic.config import ALLOWED_EXPORT_FORMATS
 from sodamusic.spade import decode_spades
@@ -49,15 +49,35 @@ def selected_records(
     if selection_items is None:
         return [(record, "", record_cache_uuid(record)) for record in records], []
 
+    wanted = {item["cache_uuid"] for item in selection_items}
     by_uuid: dict[str, dict[str, Any]] = {}
     for record in records:
         primary = record_cache_uuid(record)
-        if primary:
+        if primary in wanted:
             by_uuid.setdefault(primary, record)
-        # chunkId 不可用时，用索引声明的大小反查磁盘 .bin 文件名
-        if cache_dir is not None and size_index is not None:
-            for cand in source_candidates_by_size(record, cache_dir, size_index):
-                by_uuid.setdefault(cand.cache_uuid, record)
+
+    # chunkId 不可用的记录需要按文件大小反查；只对「声明的大小与选中文件一致」的记录
+    # 做嗅探，避免为全部缓存文件做一遍磁盘随机读（外置盘上要几十秒）。
+    if cache_dir is not None and size_index is not None:
+        pending = wanted - set(by_uuid)
+        if pending:
+            pending_sizes: set[int] = set()
+            for cache_uuid in pending:
+                source = cache_dir / f"{cache_uuid}.bin"
+                if source.exists():
+                    pending_sizes.add(source.stat().st_size)
+            if pending_sizes:
+                for record in records:
+                    declared_sizes = {
+                        item.get("video_meta", {}).get("size")
+                        for item in video_items(record)
+                        if isinstance(item.get("video_meta", {}).get("size"), int)
+                    }
+                    if not declared_sizes & pending_sizes:
+                        continue
+                    for cand in source_candidates_by_size(record, cache_dir, size_index):
+                        if cand.cache_uuid in pending:
+                            by_uuid.setdefault(cand.cache_uuid, record)
 
     selected: list[tuple[dict[str, Any], str, str]] = []
     missing: list[str] = []

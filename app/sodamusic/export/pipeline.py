@@ -31,7 +31,7 @@ from sodamusic.media.transcode import (
 )
 from sodamusic.metadata.tags import audio_metadata_from_record, write_audio_metadata
 from sodamusic.mp4.cenc import decrypt_cenc_mp4
-from sodamusic.mp4.summary import has_encrypted_mp4_sample_entry, mp4_encryption_summary
+from sodamusic.mp4.summary import mp4_encryption_summary
 from sodamusic.spade import decode_spade
 from sodamusic.utils import (
     compact_error,
@@ -363,8 +363,9 @@ def build_export_record(
     }
     if source_extension in {"m4a", "mp4"}:
         # 索引没标记加密、但 MP4 采样描述是 enca 时也按加密处理
+        # （直接复用上面的盒子解析结果，避免把同一个文件再读一遍）
         mp4_encryption = mp4_encryption_summary(source)
-        media_encrypted = media_encrypted or has_encrypted_mp4_sample_entry(source)
+        media_encrypted = media_encrypted or bool(mp4_encryption.get("sample_entry"))
     source_encrypted = media_encrypted
 
     extension = export_extension(source_extension, output_format)

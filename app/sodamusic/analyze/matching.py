@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from sodamusic.cache.records import track_identity
+
 
 @dataclass(frozen=True)
 class TrackFilter:
@@ -92,6 +94,30 @@ def track_matches_filter(track: dict[str, Any], track_filter: TrackFilter) -> bo
         and field_contains(track, "artists", track_filter.artist)
         and field_contains(track, "album", track_filter.album)
     )
+
+
+def record_matches_track_filter(record: dict[str, Any], track_filter: TrackFilter) -> bool:
+    """用媒体记录的曲目身份判断是否命中过滤条件（提前缩小分析范围）。"""
+    track_id, title, artists, album, _ = track_identity(record)
+    return track_matches_filter(
+        {"trackId": track_id, "title": title, "artists": artists, "album": album},
+        track_filter,
+    )
+
+
+def filtered_records(
+    records: list[dict[str, Any]], track_filter: TrackFilter
+) -> list[dict[str, Any]]:
+    """在 analyze_records 之前先按曲目条件筛记录，避免为全部缓存文件做磁盘诊断。"""
+    if not any((
+        track_filter.query,
+        track_filter.track_id,
+        track_filter.title,
+        track_filter.artist,
+        track_filter.album,
+    )):
+        return records
+    return [record for record in records if record_matches_track_filter(record, track_filter)]
 
 
 def indexed_candidate_matches(

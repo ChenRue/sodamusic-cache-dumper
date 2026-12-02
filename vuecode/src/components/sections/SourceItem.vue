@@ -70,7 +70,8 @@ function needsTranscoder(fmt: string) {
       <Select
         :model-value="row.cacheUuid || ''"
         :disabled="disabled || candidates.length <= 1"
-        class="w-36 text-xs"
+        class="w-48 text-xs"
+        :title="`${row.quality} / ${row.codecType || row.extension}`"
         @update:model-value="emit('versionChange', $event)"
       >
         <option v-for="c in candidates" :key="c.cacheUuid" :value="c.cacheUuid">
@@ -82,7 +83,7 @@ function needsTranscoder(fmt: string) {
       <Select
         :model-value="row.format || defaultFormat"
         :disabled="disabled"
-        class="w-28 text-xs"
+        class="w-36 text-xs"
         @update:model-value="emit('formatChange', $event)"
       >
         <option

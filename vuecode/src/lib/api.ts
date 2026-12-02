@@ -47,6 +47,7 @@ export type SourcesResponse = {
   uncachedHigher: number;
   indexedQualities: string[];
   cachedQualities: string[];
+  scanning?: boolean;
   error: string;
 };
 
@@ -74,6 +75,7 @@ export type PreflightStatusPayload = Omit<PreflightPayload, "sources"> & {
     uncachedHigher: number;
     indexedQualities: string[];
     cachedQualities: string[];
+    scanning?: boolean;
     error: string;
   };
 };
@@ -296,6 +298,10 @@ export function startTargetJob(payload: TargetPayload) {
 
 export function getJob(jobId: string) {
   return requestJson<JobSnapshot>(`/api/jobs/${jobId}`);
+}
+
+export function getLatestJob() {
+  return requestJson<{ job: JobSnapshot | null }>("/api/jobs");
 }
 
 export function validateExport(payload: ExportPayload) {

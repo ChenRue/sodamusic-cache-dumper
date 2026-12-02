@@ -40,6 +40,14 @@ const progressScale = computed(() => {
   return metrics.current / metrics.total;
 });
 
+const statusMessage = computed(() => {
+  const current = job.value;
+  if (!current) return "";
+  if (current.status === "completed") return "任务已完成";
+  if (current.status === "failed") return current.error || "任务失败";
+  return current.metrics.message || "处理中";
+});
+
 async function scrollLogsToEnd() {
   await nextTick();
   if (logsRef.value) logsRef.value.scrollTop = logsRef.value.scrollHeight;
@@ -81,7 +89,7 @@ watch(
               失败
             </Badge>
           </div>
-          <p class="mt-0.5 text-sm text-zinc-500">{{ job.metrics.message || "处理中" }}</p>
+          <p class="mt-0.5 text-sm text-zinc-500">{{ statusMessage }}</p>
         </div>
         <Button
           v-if="job.outputDir"

@@ -8,39 +8,102 @@ from __future__ import annotations
 import mmap
 import re
 import struct
+import threading
 from pathlib import Path
 from typing import Any
 
 from sodamusic.cache.msgpackr import MsgpackrReader
-from sodamusic.config import RECORD_MARKER
+
+# msgpackr 记录定义标记（0xD4 0x72 + 记录 id）。媒体记录使用 0x40，
+# 曲目元数据记录使用其它 id，因此这里按通用前缀扫描。
+RECORD_EXT_PREFIX = b"\xd4\x72"
+# 解析时挂到媒体记录上的曲目元数据键
+TRACK_METADATA_KEY = "__track"
+
+# 解析结果缓存：监听/等待流程会每隔几秒重扫一次，entries.db 未变时直接复用，
+# 避免反复在外置盘上读取 40 MB（单次约 2 秒）。
+_entries_cache: dict[tuple[str, int, int], list[dict[str, Any]]] = {}
+_entries_cache_lock = threading.Lock()
+_ENTRIES_CACHE_LIMIT = 4
+
+
+def _cached_entries(key: tuple[str, int, int]) -> list[dict[str, Any]] | None:
+    with _entries_cache_lock:
+        return _entries_cache.get(key)
+
+
+def _store_entries(key: tuple[str, int, int], records: list[dict[str, Any]]) -> None:
+    with _entries_cache_lock:
+        if len(_entries_cache) >= _ENTRIES_CACHE_LIMIT:
+            _entries_cache.clear()
+        _entries_cache[key] = records
 
 
 def parse_entries(entries_db: Path) -> list[dict[str, Any]]:
-    """扫描 entries.db，返回所有带 cache uuid 与 info 字段的记录。"""
+    """扫描 entries.db，返回媒体记录（并附带曲目名称/歌手等元数据）。
+
+    entries.db 里媒体记录与曲目元数据是分开的 msgpackr 记录；这里一次扫描
+    同时收集两者，再按 trackId 把元数据挂到对应媒体记录上，供后续导出复用。
+    """
+    try:
+        stat = entries_db.stat()
+    except OSError:
+        return []
+    if stat.st_size == 0:
+        return []
+    cache_key = (str(entries_db.resolve()), stat.st_size, stat.st_mtime_ns)
+    cached = _cached_entries(cache_key)
+    if cached is not None:
+        return cached
+
     records: list[dict[str, Any]] = []
-    if entries_db.stat().st_size == 0:
-        return records
+    tracks: dict[str, dict[str, Any]] = {}
     with entries_db.open("rb") as fh:
         with mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as data:
             # 以 msgpackr 记录标记作为每条记录的起点（直接共享 mmap，零拷贝）
-            for match in re.finditer(re.escape(RECORD_MARKER), data):
+            for match in re.finditer(re.escape(RECORD_EXT_PREFIX), data):
                 try:
                     reader = MsgpackrReader(data, match.start())
                     obj = reader.unpack()
-                    if isinstance(obj, dict) and record_cache_uuid(obj) and obj.get("info"):
-                        records.append(obj)
                 except (EOFError, ValueError, struct.error):
                     continue
+                if not isinstance(obj, dict):
+                    continue
+                track = track_object(obj)
+                if track:
+                    track_id = str(track.get("id") or "")
+                    existing = tracks.get(track_id)
+                    # 少数记录只有空壳元数据，优先保留带标题/歌手的那条
+                    if not existing or (not existing.get("name") and track.get("name")):
+                        tracks[track_id] = track
+                    continue
+                if record_cache_uuid(obj) and obj.get("info"):
+                    records.append(obj)
+
+    for record in records:
+        info = record.get("info") if isinstance(record.get("info"), dict) else {}
+        track = tracks.get(str(info.get("trackId") or ""))
+        if track:
+            record[TRACK_METADATA_KEY] = {"type": "track", "track": track}
+    _store_entries(cache_key, records)
     return records
+
+
+def track_object(value: dict[str, Any]) -> dict[str, Any] | None:
+    """把可能是曲目元数据的对象规范成 track 字典。"""
+    if value.get("type") == "track" and isinstance(value.get("track"), dict):
+        return value["track"]
+    if value.get("media_type") == "track" and "name" in value:
+        return value
+    return None
 
 
 def find_track(value: Any) -> dict[str, Any] | None:
     """在嵌套结构中递归查找曲目信息字典。"""
     if isinstance(value, dict):
-        if value.get("type") == "track" and isinstance(value.get("track"), dict):
-            return value["track"]
-        if value.get("media_type") == "track" and "name" in value:
-            return value
+        track = track_object(value)
+        if track:
+            return track
         for child in value.values():
             found = find_track(child)
             if found:

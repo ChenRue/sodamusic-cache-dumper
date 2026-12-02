@@ -2,8 +2,8 @@
 __pycache__/
 *.py[cod]
 
-# Node
-node_modules/
+# Node（同时忽略指向 ~/.cli/cache 的软链）
+node_modules
 
 # macOS
 .DS_Store

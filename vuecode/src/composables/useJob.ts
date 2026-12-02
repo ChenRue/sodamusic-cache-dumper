@@ -1,11 +1,12 @@
-import { onBeforeUnmount, reactive, watch } from "vue";
-import { getJob, type JobSnapshot } from "@/lib/api";
+import { onBeforeUnmount, onMounted, reactive, watch } from "vue";
+import { getJob, getLatestJob, type JobSnapshot } from "@/lib/api";
 
 export type JobState = {
   job: JobSnapshot | null;
   loading: boolean;
   error: string | null;
   start: (snapshot: JobSnapshot) => void;
+  restore: () => Promise<void>;
   clear: () => void;
 };
 
@@ -15,6 +16,7 @@ export function useJob(pollInterval = 1200): JobState {
     loading: false,
     error: null,
     start,
+    restore,
     clear,
   });
 
@@ -23,6 +25,19 @@ export function useJob(pollInterval = 1200): JobState {
   function start(snapshot: JobSnapshot) {
     state.job = snapshot;
     state.error = null;
+  }
+
+  async function restore() {
+    // 刷新页面后从服务端取回最近一次任务，避免进度卡片凭空消失
+    if (state.job) return;
+    try {
+      const latest = await getLatestJob();
+      if (!state.job && latest.job) {
+        state.job = latest.job;
+      }
+    } catch {
+      // 恢复失败不影响正常发起新任务
+    }
   }
 
   function clear() {
@@ -62,6 +77,10 @@ export function useJob(pollInterval = 1200): JobState {
   );
 
   onBeforeUnmount(stopTimer);
+
+  onMounted(() => {
+    void restore();
+  });
 
   return state;
 }

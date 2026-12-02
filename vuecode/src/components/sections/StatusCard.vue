@@ -14,6 +14,7 @@ const props = defineProps<{
 const emit = defineEmits<{ openOutput: [] }>();
 
 const ready = computed(() => props.data?.ready ?? false);
+const scanning = computed(() => props.data?.sources?.scanning ?? false);
 const exportable = computed(() => props.data?.sources?.exportable ?? 0);
 const outputDir = computed(() => props.data?.outputDir ?? "");
 const firstError = computed(
@@ -27,7 +28,11 @@ const title = computed(() =>
 
 const description = computed(() => {
   if (props.loading) return "正在校验缓存目录与解密模块。";
-  if (ready.value) return `检测到 ${exportable.value} 首可导出歌曲。`;
+  if (ready.value) {
+    return scanning.value
+      ? "环境可用，正在后台统计本地缓存歌曲…"
+      : `检测到 ${exportable.value} 首可导出歌曲。`;
+  }
   return firstError.value || failedCheck.value?.detail || "请检查环境依赖是否安装完整。";
 });
 </script>
@@ -46,7 +51,7 @@ const description = computed(() => {
         <div class="flex flex-wrap items-center gap-2">
           <h2 class="text-lg font-semibold text-zinc-900">{{ title }}</h2>
           <Badge :tone="ready ? 'success' : loading ? 'neutral' : 'warning'">
-            {{ loading ? "检测中" : ready ? "可导出" : "需处理" }}
+            {{ loading ? "检测中" : ready ? (scanning ? "统计缓存" : "可导出") : "需处理" }}
           </Badge>
         </div>
         <p class="mt-1 text-sm text-zinc-500">{{ description }}</p>

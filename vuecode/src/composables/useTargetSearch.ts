@@ -18,13 +18,16 @@ export type TargetSearchState = {
 };
 
 export function useTargetSearch(): TargetSearchState {
-  const matches = reactive<TargetSummary[]>([]);
-  const state = {
+  const state = reactive<TargetSearchState>({
+    matches: [],
     selectedTrackId: "",
     loading: false,
-    error: null as string | null,
+    error: null,
     hint: "",
-  };
+    search,
+    select,
+    reset,
+  });
 
   async function search(payload: {
     cacheDir: string;
@@ -46,7 +49,7 @@ export function useTargetSearch(): TargetSearchState {
         ...payload,
         limit: 20,
       });
-      matches.splice(0, matches.length, ...result.matches);
+      state.matches.splice(0, state.matches.length, ...result.matches);
       if (result.matches.length === 1) {
         state.selectedTrackId = result.matches[0].trackId;
         state.hint = "已锁定唯一匹配。";
@@ -56,7 +59,7 @@ export function useTargetSearch(): TargetSearchState {
         state.hint = "没有匹配本地索引；先在官方客户端搜索或播放目标歌曲。";
       }
     } catch (err) {
-      matches.splice(0, matches.length);
+      state.matches.splice(0, state.matches.length);
       state.selectedTrackId = "";
       state.error = err instanceof Error ? err.message : "搜索失败";
       state.hint = "";
@@ -70,17 +73,11 @@ export function useTargetSearch(): TargetSearchState {
   }
 
   function reset() {
-    matches.splice(0, matches.length);
+    state.matches.splice(0, state.matches.length);
     state.selectedTrackId = "";
     state.error = null;
     state.hint = "";
   }
 
-  return reactive({
-    matches,
-    ...state,
-    search,
-    select,
-    reset,
-  }) as TargetSearchState;
+  return state;
 }

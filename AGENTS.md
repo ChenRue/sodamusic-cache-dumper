@@ -44,6 +44,7 @@ Default output path:
 ```text
 soda-music-cache-dumper/
   dev.sh                     Dev helper: install / build / run / check / clean
+  requirements.txt           Python dependencies: pycryptodome, mutagen
   app/                       Python entry scripts + core package
     exporter.py              CLI entry: export cache audio (thin wrapper)
     analyzer.py              CLI entry: analyze cache/index (thin wrapper)
@@ -54,7 +55,6 @@ soda-music-cache-dumper/
     launcher.py              CLI entry: dependency check + start web UI (thin wrapper)
     recorder.py              CLI entry: macOS fallback recorder (thin wrapper)
     capture_audio.swift      ScreenCaptureKit recorder source
-    requirements.txt         Python dependencies: pycryptodome, mutagen
     sodamusic/               Core package (all business logic lives here)
       config.py              Paths, defaults, shared constants
       utils.py               Text/path helpers, tool resolution
@@ -93,8 +93,8 @@ Entry scripts in `app/*.py` are thin wrappers: they add `app` to
 
 `sodamusic/export/pipeline.py` (with its collaborators) is the source of truth:
 
-- `sodamusic.cache.msgpackr.MsgpackrReader` — custom MessagePack reader for the msgpackr record-extension marker `\xd4\x72\x40` used in `entries.db`
-- `sodamusic.cache.records.parse_entries()` — scans `entries.db` and returns record dicts
+- `sodamusic.cache.msgpackr.MsgpackrReader` — custom MessagePack reader for the msgpackr record-extension marker `\xd4\x72` used in `entries.db`
+- `sodamusic.cache.records.parse_entries()` — scans `entries.db`, collects media records and `type=track` metadata records, and attaches metadata by `trackId`
 - `sodamusic.cache.sources.source_candidate()` / `source_rows()` — matches records to local `.bin` payloads and ranks candidates by size/quality
 - `sodamusic.media.sniff.sniff_extension()` — detects `flac`, `mp3`, `m4a`, `mp4` from file headers
 - `sodamusic.mp4.boxes` — MP4 box parsing for CENC (`stsz`, `stsc`, `stco`, `co64`, `senc`, `tenc`, `sinf/frma`)
@@ -126,7 +126,7 @@ Entry scripts in `app/*.py` are thin wrappers: they add `app` to
 Install Python dependencies manually:
 
 ```bash
-python3 -m pip install -r app/requirements.txt
+python3 -m pip install -r requirements.txt
 ```
 
 There is currently no automated test suite in the repository (`tests/` was removed). When adding one, prefer `unittest` with `tempfile.TemporaryDirectory()` and `unittest.mock.patch`, mocking external binaries (`node`, `ffmpeg`, `afconvert`, `swiftc`) and network calls.
@@ -144,7 +144,7 @@ npm run build
 Common dev tasks can also go through `./dev.sh`:
 
 ```bash
-././dev.sh install   # pip install -r app/requirements.txt
+./dev.sh install   # pip install -r requirements.txt
 ././dev.sh build     # build frontend into dist
 ././dev.sh run       # start the web UI (launcher.py)
 ././dev.sh web       # build frontend, then start the web UI
@@ -249,7 +249,7 @@ python3 app/target.py \
 
 ## Runtime dependencies
 
-`app/requirements.txt`:
+`requirements.txt` (project root):
 
 ```text
 pycryptodome>=3.20
@@ -302,7 +302,7 @@ The exporter writes `manifest.json` and `manifest.csv` (UTF-8-BOM) in the output
 There is no compiled build or package step. Deployment is:
 
 1. Ensure Python 3 is available.
-2. Install `app/requirements.txt`.
+2. Install `requirements.txt`.
 3. Install `node` (required) and `ffmpeg` (for MP3/FLAC).
 4. Run the launcher or web server directly.
 

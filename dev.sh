@@ -5,6 +5,7 @@
 #   ./dev.sh install     安装 Python 依赖
 #   ./dev.sh build       构建前端（vuecode -> dist）
 #   ./dev.sh run         一键启动 Web UI（等同 launcher.py）
+#   ./dev.sh stop        停止后台运行的 Web UI
 #   ./dev.sh web         构建前端后启动 Web UI
 #   ./dev.sh analyze     查看本地缓存/索引分析摘要
 #   ./dev.sh export      按默认参数导出可播放缓存文件
@@ -26,8 +27,8 @@ require_python() {
 
 cmd_install() {
   require_python
-  info "安装 Python 依赖: $APP_DIR/requirements.txt"
-  "$PYTHON_BIN" -m pip install -r "$APP_DIR/requirements.txt"
+  info "安装 Python 依赖: $ROOT_DIR/requirements.txt"
+  "$PYTHON_BIN" -m pip install -r "$ROOT_DIR/requirements.txt"
 }
 
 cmd_build() {
@@ -44,6 +45,59 @@ cmd_run() {
   require_python
   info "启动 Web UI"
   exec "$PYTHON_BIN" "$APP_DIR/launcher.py" "$@"
+}
+
+cmd_stop() {
+  local port="${SODAMUSIC_EXPORT_PORT:-8765}"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --port)
+        port="${2:-}"
+        shift 2
+        ;;
+      --port=*)
+        port="${1#*=}"
+        shift
+        ;;
+      *)
+        die "未知参数: $1"
+        ;;
+    esac
+  done
+  [ -n "$port" ] || die "缺少端口号"
+  command -v lsof >/dev/null 2>&1 || die "未找到 lsof，无法定位服务进程"
+
+  local pid
+  pid="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -n 1 || true)"
+  if [ -z "$pid" ]; then
+    info "未发现运行中的 Web UI（端口 ${port}）"
+    return 0
+  fi
+
+  local process_command
+  process_command="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+  if [[ "$process_command" != *"web_server.py"* ]]; then
+    die "端口 ${port} 被其他进程占用（PID ${pid}），未执行停止: ${process_command}"
+  fi
+
+  info "停止 Web UI（PID ${pid}，端口 ${port}）"
+  kill "$pid" 2>/dev/null || true
+  local attempt
+  for attempt in $(seq 1 25); do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      info "已停止。"
+      return 0
+    fi
+    sleep 0.2
+  done
+
+  info "进程未响应，强制结束。"
+  kill -9 "$pid" 2>/dev/null || true
+  sleep 0.2
+  if kill -0 "$pid" 2>/dev/null; then
+    die "无法停止进程 $pid"
+  fi
+  info "已停止。"
 }
 
 cmd_analyze() {
@@ -82,6 +136,7 @@ usage() {
   ./dev.sh install     安装 Python 依赖
   ./dev.sh build       构建前端（vuecode -> dist）
   ./dev.sh run         一键启动 Web UI（等同 launcher.py）
+  ./dev.sh stop        停止后台运行的 Web UI（可用 --port 指定端口）
   ./dev.sh web         构建前端后启动 Web UI
   ./dev.sh analyze     查看本地缓存/索引分析摘要
   ./dev.sh export      按默认参数导出可播放缓存文件
@@ -103,6 +158,7 @@ main() {
     install) cmd_install ;;
     build) cmd_build ;;
     run) cmd_run "$@" ;;
+    stop) cmd_stop "$@" ;;
     web) cmd_build; cmd_run "$@" ;;
     analyze) cmd_analyze "$@" ;;
     export) cmd_export "$@" ;;

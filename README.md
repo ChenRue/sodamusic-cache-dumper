@@ -49,6 +49,7 @@
 ```text
 soda-music-cache-dumper/
 ├── dev.sh                                # 开发脚本：install / build / run / check / clean
+├── requirements.txt                      # Python 依赖：pycryptodome、mutagen
 ├── app/                                  # Python 入口脚本（只做转发）
 │   ├── exporter.py                       # 入口：导出核心流程
 │   ├── analyzer.py                       # 入口：缓存分析
@@ -59,7 +60,6 @@ soda-music-cache-dumper/
 │   ├── launcher.py                       # 入口：依赖检查 + 启动 + 打开浏览器
 │   ├── recorder.py                       # 入口：macOS 录音回退
 │   ├── capture_audio.swift               # 录音回退方案的 Swift 源文件
-│   ├── requirements.txt                  # Python 依赖：pycryptodome、mutagen
 │   └── sodamusic/                        # 核心包（业务逻辑都在这里）
 │       ├── config.py                     # 路径、默认值与共享常量
 │       ├── utils.py                      # 通用工具（文本裁剪、文件名、工具查找）
@@ -101,7 +101,7 @@ soda-music-cache-dumper/
 
 ```text
 扫 entries.db（Msgpackr 二进制索引）
-   └─ 解析每条记录的 info JSON（标题/歌手/专辑/歌词/封面URL）
+   └─ 解析媒体记录 info 与配套的曲目元数据（标题/歌手/专辑/歌词）
 按文件大小匹配本地 .bin 媒体
    └─ 缓存 chunkId 全部为字面量 "audio"，无法按名对应，改用字节大小匹配
 用 device.node 解 spade → 得到 16 字节 AES 密钥
@@ -115,11 +115,11 @@ soda-music-cache-dumper/
 ### 1. 解析缓存索引 `entries.db`
 
 `entries.db` 约 30MB，不是普通数据库，而是 **Msgpackr 序列化**的二进制。
-`parse_entries()` 将其 `mmap` 进内存，扫描固定魔数 `\xd4\x72\x40`（Msgpackr 的 fixmap 标记），对每次命中尝试 `MsgpackrReader.unpack()`，能解出且带 `chunkId` + `info` 字段的即视为一条记录。所有歌曲信息都在这条 `info` JSON 里。
+`parse_entries()` 将其 `mmap` 进内存，扫描通用的记录标记前缀 `\xd4\x72`，对每次命中尝试 `MsgpackrReader.unpack()`：解出带 `chunkId` + `info` 字段的合并为媒体记录，解出 `type=track` 的合并为曲目元数据，最后按 `trackId` 把元数据挂到对应媒体记录上。
 
 ### 2. 元数据提取
 
-`info` 中包含 `mediaDetail`（标题、艺术家、专辑、时长、码率、品质）以及 `lyrics` / `response.lyric`（歌词）。封面走 `extract_cover_urls` 抽 `cover_url`。
+媒体记录的 `info` 包含品质、码率、`mediaDetail.lyrics` 等；歌曲标题、歌手、专辑、时长来自同一文件中的 `track` 元数据记录（`name` / `artists[].name` / `album.name` / `duration`）。两处信息按 `info.trackId` 关联，缺失时才回退到 `track-xxx` / `Unknown Artist` 占位。
 
 ### 3. `.bin` 媒体匹配
 
@@ -207,7 +207,7 @@ python3 app/launcher.py
 
 ```bash
 # 1. 安装 Python 依赖
-python3 -m pip install -r app/requirements.txt
+python3 -m pip install -r requirements.txt
 
 # 2. 直接启动 Web 服务（不自动安装依赖）
 python3 app/web_server.py --port 8765

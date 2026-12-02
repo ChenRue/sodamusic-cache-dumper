@@ -128,34 +128,32 @@ def fetch_json(url: str, timeout: float = 1.5) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
-def is_ready_response(home: str, defaults: dict[str, Any]) -> bool:
-    """判断首页与 /api/preflight-status 是否属于本工具且版本匹配。"""
+def is_ready_service(url: str, timeout: float) -> bool:
+    """健康检查 + 首页指纹判定就绪。
+
+    只请求轻量接口，避免首次预热时等待整轮缓存扫描（可能耗时数分钟）。
+    """
+    health = fetch_json(f"{url}/api/health", timeout=timeout)
     try:
-        api_version = int(defaults.get("apiVersion") or 0)
+        api_version = int(health.get("apiVersion") or 0)
     except (TypeError, ValueError):
         api_version = 0
-    return (
-        "SodaMusic Cache Dumper" in home
-        and bool(defaults.get("cacheDir"))
-        and isinstance(defaults.get("sources"), dict)
-        and api_version >= WEB_API_VERSION
-    )
+    if not health.get("ok") or api_version < WEB_API_VERSION:
+        return False
+    return "SodaMusic Cache Dumper" in fetch_text(url, timeout)
 
 
 def wait_until_ready(url: str, timeout: float) -> bool:
     """轮询等待服务就绪。"""
     deadline = time.time() + timeout
-    preflight_url = f"{url}/api/preflight-status"
     while time.time() < deadline:
         try:
-            request_timeout = max(1.5, min(10.0, deadline - time.time()))
-            home = fetch_text(url)
-            defaults = fetch_json(preflight_url, timeout=request_timeout)
-            if is_ready_response(home, defaults):
+            request_timeout = max(1.5, min(5.0, deadline - time.time()))
+            if is_ready_service(url, request_timeout):
                 return True
         except (OSError, urllib.error.URLError):
             pass
-        time.sleep(0.5)
+        time.sleep(0.3)
     return False
 
 

@@ -16,8 +16,8 @@ APP_DIR = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = APP_DIR.parent
 # 前端构建产物目录，由 Web 服务静态托管
 DIST_DIR = PROJECT_ROOT / "dist"
-# Python 依赖清单
-REQUIREMENTS_FILE = APP_DIR / "requirements.txt"
+# Python 依赖清单（位于项目根目录）
+REQUIREMENTS_FILE = PROJECT_ROOT / "requirements.txt"
 
 # 供子进程调用的脚本绝对路径（Web 服务与工作流都会 spawn 这些入口）
 EXPORTER_SCRIPT = APP_DIR / "exporter.py"
@@ -78,6 +78,8 @@ QUALITY_RANK = {
 
 # 监听工作流默认参数
 DEFAULT_STABLE_SECONDS = 1.0
+# 等待类流程每隔多少秒输出一次心跳日志，避免长时间无输出看起来像卡死
+WAIT_HEARTBEAT_SECONDS = 30.0
 
 # Web API 版本号，前端据此判断服务是否匹配
 WEB_API_VERSION = 6

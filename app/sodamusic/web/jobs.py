@@ -37,8 +37,13 @@ jobs: dict[str, ExportJob] = {}
 jobs_lock = threading.Lock()
 
 
+STARTUP_LOG_LINE = "任务已启动，正在扫描本地缓存索引…"
+
+
 def job_phase_from_line(line: str) -> tuple[str, str] | None:
     """把子进程日志行翻译成前端展示的阶段文案。"""
+    if line.startswith("任务已启动"):
+        return "starting", "正在扫描本地缓存索引"
     if line.startswith("本地索引里还没有匹配歌曲") or line == "no matching track in local index yet":
         return "waiting-index", "等待本地索引出现"
     if line.startswith("目标品质不在本地索引里") or "requested quality is not in the local index" in line:
@@ -121,6 +126,13 @@ COMPLETED_JOB_MAX_AGE_SECONDS = 3600  # 已完成任务最多保留 1 小时
 COMPLETED_JOB_MAX_COUNT = 50
 
 
+def latest_job_snapshot() -> dict[str, Any] | None:
+    """最近一次任务的快照，供页面刷新后恢复进度显示。"""
+    with jobs_lock:
+        latest = max(jobs.values(), key=lambda job: job.started_at, default=None)
+        return job_snapshot(latest) if latest else None
+
+
 def cleanup_old_jobs() -> None:
     """按时间与数量上限清理已完成任务，避免内存无限增长。"""
     now = time.time()
@@ -148,6 +160,9 @@ def cleanup_old_jobs() -> None:
 def run_job(job: ExportJob) -> None:
     """在线程中运行子进程并逐行收集输出，结束时清理临时 selection 文件。"""
     try:
+        # 子进程解析 entries.db 可能耗时较久，先写入一行启动日志，避免前端长时间空白
+        with jobs_lock:
+            job.logs.append(STARTUP_LOG_LINE)
         process = subprocess.Popen(
             job.command,
             cwd=APP_DIR,

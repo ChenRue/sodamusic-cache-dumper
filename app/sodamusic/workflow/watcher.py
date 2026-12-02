@@ -12,6 +12,7 @@ from typing import Any
 from sodamusic.analyze.matching import (
     TrackFilter,
     cached_file_matches,
+    filtered_records,
     indexed_candidate_matches,
     media_label,
     normalized,
@@ -21,7 +22,7 @@ from sodamusic.analyze.matching import (
 from sodamusic.analyze.outputs import write_selection_file
 from sodamusic.analyze.report import analyze_records
 from sodamusic.cache.records import parse_entries
-from sodamusic.config import EXPORTER_SCRIPT
+from sodamusic.config import EXPORTER_SCRIPT, WAIT_HEARTBEAT_SECONDS
 
 
 def filter_tracks(
@@ -222,8 +223,9 @@ def scan_once(
 ) -> tuple[list[dict[str, str]], list[dict[str, Any]], dict[str, Any]]:
     """扫描一次：返回 selection 条目、匹配曲目与完整报告。"""
     records = parse_entries(cache_dir / "entries.db")
-    report = analyze_records(records, cache_dir)
     effective_filter = track_filter or TrackFilter(query=query)
+    # 先按曲目条件筛记录，避免每轮轮询都为全部缓存文件做 MP4 诊断
+    report = analyze_records(filtered_records(records, effective_filter), cache_dir)
     tracks = filter_tracks(report["items"], effective_filter)
     items = selection_items_for_tracks(
         tracks,
@@ -314,6 +316,8 @@ def run_watcher(args: argparse.Namespace) -> int:
     )
     interval = max(0.5, args.interval)
     deadline = time.monotonic() + args.timeout if args.timeout > 0 else None
+    wait_started = time.monotonic()
+    last_heartbeat = wait_started
     last_status = ""
     previous_sizes: dict[str, tuple[int, float]] = {}
 
@@ -441,9 +445,15 @@ def run_watcher(args: argparse.Namespace) -> int:
             else:
                 status = "no matching track in local index yet"
 
+        now_wait = time.monotonic()
         if status != last_status:
             print(status, flush=True)
             last_status = status
+            last_heartbeat = now_wait
+        elif now_wait - last_heartbeat >= WAIT_HEARTBEAT_SECONDS:
+            # 状态不变时定期输出心跳，避免长时间等待看起来像卡死
+            print(f"{status}（已等待 {int(now_wait - wait_started)} 秒）", flush=True)
+            last_heartbeat = now_wait
         if args.once:
             return 2
         if deadline is not None and time.monotonic() >= deadline:

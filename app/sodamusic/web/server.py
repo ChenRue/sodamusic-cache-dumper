@@ -20,13 +20,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from sodamusic.config import DEFAULT_CACHE_DIR, DEFAULT_OUTPUT_DIR, DIST_DIR
+from sodamusic.config import DEFAULT_CACHE_DIR, DEFAULT_OUTPUT_DIR, DIST_DIR, WEB_API_VERSION
 from sodamusic.dependencies import ensure_dependencies, ensure_tool_path
 from sodamusic.web.jobs import (
     ExportJob,
     job_snapshot,
     jobs,
     jobs_lock,
+    latest_job_snapshot,
     run_job,
 )
 from sodamusic.web.payload import (
@@ -157,6 +158,10 @@ class Handler(BaseHTTPRequestHandler):
         if request_path == "/":
             self.serve_static("index.html")
             return
+        if request_path == "/api/health":
+            # 轻量健康检查：不触发缓存扫描，启动器可据此秒级判定就绪
+            json_response(self, HTTPStatus.OK, {"ok": True, "apiVersion": WEB_API_VERSION})
+            return
         if request_path == "/api/defaults":
             json_response(self, HTTPStatus.OK, build_preflight_payload())
             return
@@ -166,6 +171,10 @@ class Handler(BaseHTTPRequestHandler):
         if request_path == "/api/preflight-status":
             payload = build_preflight_payload(force="force=1" in self.path)
             json_response(self, HTTPStatus.OK, preflight_status_payload(payload))
+            return
+        if request_path == "/api/jobs":
+            # 页面刷新后恢复最近一次任务的进度显示
+            json_response(self, HTTPStatus.OK, {"job": latest_job_snapshot()})
             return
         if request_path.startswith("/api/jobs/"):
             job_id = request_path.rsplit("/", 1)[-1]
@@ -251,7 +260,7 @@ class Handler(BaseHTTPRequestHandler):
                 json_response(self, HTTPStatus.BAD_REQUEST, {"errors": errors})
                 return
             command, cache_dir, output_dir, selection_file = build_target_command(payload)
-            job = start_job(payload, command, cache_dir, output_dir, selection_file)
+            job = start_job(command, cache_dir, output_dir, selection_file)
             json_response(self, HTTPStatus.CREATED, job_snapshot(job))
             return
         if self.path == "/api/open":

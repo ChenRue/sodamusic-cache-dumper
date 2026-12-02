@@ -15,6 +15,7 @@ from typing import Any
 from sodamusic.analyze.matching import (
     TrackFilter as AnalyzeTrackFilter,
     TrackFilter,
+    filtered_records,
     indexed_candidate_matches,
     media_label,
     normalized,
@@ -23,7 +24,7 @@ from sodamusic.analyze.matching import (
 from sodamusic.analyze.outputs import print_track_matches
 from sodamusic.analyze.report import analyze_records, filter_report
 from sodamusic.cache.records import parse_entries
-from sodamusic.config import DEFAULT_STABLE_SECONDS, WATCHER_SCRIPT
+from sodamusic.config import DEFAULT_STABLE_SECONDS, WAIT_HEARTBEAT_SECONDS, WATCHER_SCRIPT
 from sodamusic.spade import resolve_device_node_path
 from sodamusic.workflow.watcher import matching_cached_files
 
@@ -196,7 +197,8 @@ def analyze_target(
 ) -> tuple[int, list[dict[str, Any]], str]:
     """分析目标是否唯一命中且音质已进入本地索引。"""
     records = parse_entries(cache_dir / "entries.db")
-    report = analyze_records(records, cache_dir)
+    # 先按曲目条件筛记录，避免为全部缓存文件做 MP4 诊断（外置盘上要几十秒）
+    report = analyze_records(filtered_records(records, track_filter), cache_dir)
     filtered = filter_report(
         report,
         AnalyzeTrackFilter(
@@ -367,6 +369,8 @@ def wait_for_indexed_target(
 ) -> tuple[int, list[dict[str, Any]], str]:
     """循环等待目标歌曲与音质进入本地索引。"""
     deadline = time.monotonic() + timeout if timeout > 0 else None
+    wait_started = time.monotonic()
+    last_heartbeat = wait_started
     last_message = ""
     while True:
         status_code, tracks, message = analyze_target(
@@ -381,6 +385,11 @@ def wait_for_indexed_target(
         if message != last_message:
             print(message, flush=True)
             last_message = message
+            last_heartbeat = time.monotonic()
+        elif time.monotonic() - last_heartbeat >= WAIT_HEARTBEAT_SECONDS:
+            # 状态不变时定期输出心跳，避免长时间等待看起来像卡死
+            print(f"{message}（已等待 {int(time.monotonic() - wait_started)} 秒）", flush=True)
+            last_heartbeat = time.monotonic()
         if deadline is not None and time.monotonic() >= deadline:
             return status_code, tracks, "等待本地索引目标超时。"
         time.sleep(max(0.5, interval))

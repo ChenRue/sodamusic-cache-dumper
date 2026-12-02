@@ -164,7 +164,7 @@ def write_audio_metadata(path: Path, extension: str, metadata: AudioMetadata) ->
             return MetadataWriteResult(error=f"metadata tagging unsupported for .{extension}")
     except ImportError:
         return MetadataWriteResult(
-            error="metadata tagging requires mutagen; run python3 -m pip install -r app/requirements.txt"
+            error="metadata tagging requires mutagen; run python3 -m pip install -r requirements.txt"
         )
     except Exception as exc:
         return MetadataWriteResult(error=f"metadata write failed: {compact_error(str(exc))}")
