@@ -4,6 +4,7 @@ __pycache__/
 
 # Node（同时忽略指向 ~/.cli/cache 的软链）
 node_modules
+node_modules/
 
 # macOS
 .DS_Store
